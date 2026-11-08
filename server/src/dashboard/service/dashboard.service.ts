@@ -1,4 +1,85 @@
 import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { DashboardPeriod } from '../dots/query-dashboard-period.dto.js';
+import { DateRange, getPeriodRanges } from '../utils/period.util.js';
+import { MovementReason } from '../../generated/prisma/enums.js';
+import { Prisma } from '../../generated/prisma/client.js';
 
 @Injectable()
-export class DashboardService {}
+export class DashboardService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async getStats(period: DashboardPeriod) {
+    const { current, previous } = getPeriodRanges(period);
+
+    const [currentTotals, previousTotals, lowStockCount, outOfStockCount] =
+      await Promise.all([
+        this.getTotals(current),
+        this.getTotals(previous),
+        this.prisma.product.count({
+          where: {
+            archivedAt: null,
+            currentStock: { lte: this.prisma.product.fields.minStock },
+          },
+        }),
+        this.prisma.product.count({
+          where: { archivedAt: null, currentStock: 0 },
+        }),
+      ]);
+
+    return {
+      currentRange: current,
+      previousRange: previous,
+      revenue: {
+        current: currentTotals.revenue,
+        previous: previousTotals.revenue,
+      },
+      expenses: {
+        current: currentTotals.expenses,
+        previous: previousTotals.expenses,
+      },
+      unitsSold: {
+        current: currentTotals.unitsSold,
+        previous: previousTotals.unitsSold,
+      },
+      lowStockCount,
+      outOfStockCount,
+    };
+  }
+
+  private async getTotals(range: DateRange) {
+    const movements = await this.prisma.stockMovement.findMany({
+      where: {
+        occurredAt: { gte: range.start, lt: range.end },
+        reason: { in: [MovementReason.SALE, MovementReason.PURCHASE] },
+      },
+      select: {
+        reason: true,
+        quantity: true,
+        salePrice: true,
+        purchasePrice: true,
+      },
+    });
+
+    let revenue = new Prisma.Decimal(0);
+    let expenses = new Prisma.Decimal(0);
+    let unitsSold = 0;
+
+    for (const movement of movements) {
+      if (movement.reason === MovementReason.SALE) {
+        const price = movement.salePrice ?? new Prisma.Decimal(0);
+        revenue = revenue.plus(price.mul(movement.quantity));
+        unitsSold += movement.quantity;
+      } else {
+        const price = movement.purchasePrice ?? new Prisma.Decimal(0);
+        expenses = expenses.plus(price.mul(movement.quantity));
+      }
+    }
+
+    return {
+      revenue: revenue.toDecimalPlaces(2).toNumber(),
+      expenses: expenses.toDecimalPlaces(2).toNumber(),
+      unitsSold,
+    };
+  }
+}
