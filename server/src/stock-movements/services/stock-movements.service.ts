@@ -38,6 +38,12 @@ export class StockMovementsService {
       );
     }
 
+    if (reason === MovementReason.SALE && salePrice === undefined) {
+      throw new BadRequestException(
+        'Verkaufspreis ist beim Grund "SALE" erforderlich',
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const updateResult = await tx.product.updateMany({
         where:

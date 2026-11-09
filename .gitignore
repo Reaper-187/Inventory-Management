@@ -17,6 +17,7 @@ client/build/
 server/dist/  
 # Env files
 .env
+.env.test
 client/.env
 client/.env.local
 client/.env.development
