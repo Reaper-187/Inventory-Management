@@ -82,4 +82,36 @@ export class DashboardService {
       unitsSold,
     };
   }
+
+  async getTopProducts(period: DashboardPeriod) {
+    const { current } = getPeriodRanges(period);
+
+    const grouped = await this.prisma.stockMovement.groupBy({
+      by: ['productId'],
+      where: {
+        reason: MovementReason.SALE,
+        occurredAt: { gte: current.start, lt: current.end },
+      },
+      _sum: { quantity: true },
+      orderBy: [{ _sum: { quantity: 'desc' } }, { productId: 'asc' }],
+      take: 10,
+    });
+
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: grouped.map((row) => row.productId) } },
+      select: { id: true, name: true, sku: true, archivedAt: true },
+    });
+    const productById = new Map(products.map((p) => [p.id, p]));
+
+    return grouped.map((row) => {
+      const product = productById.get(row.productId);
+      return {
+        productId: row.productId,
+        name: product?.name ?? '',
+        sku: product?.sku ?? '',
+        archivedAt: product?.archivedAt ?? null,
+        unitsSold: row._sum.quantity ?? 0,
+      };
+    });
+  }
 }
