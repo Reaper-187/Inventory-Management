@@ -114,4 +114,50 @@ export class DashboardService {
       };
     });
   }
+
+  async getCategoryExpenses(period: DashboardPeriod) {
+    const { current } = getPeriodRanges(period);
+
+    const movements = await this.prisma.stockMovement.findMany({
+      where: {
+        reason: MovementReason.PURCHASE,
+        occurredAt: { gte: current.start, lt: current.end },
+      },
+      select: {
+        quantity: true,
+        purchasePrice: true,
+        product: { select: { categoryId: true } },
+      },
+    });
+
+    const expensesByCategory = new Map<string, Prisma.Decimal>();
+    for (const movement of movements) {
+      const { categoryId } = movement.product;
+      const amount = (movement.purchasePrice ?? new Prisma.Decimal(0)).mul(
+        movement.quantity,
+      );
+      expensesByCategory.set(
+        categoryId,
+        (expensesByCategory.get(categoryId) ?? new Prisma.Decimal(0)).plus(
+          amount,
+        ),
+      );
+    }
+
+    const top = [...expensesByCategory.entries()]
+      .sort((a, b) => b[1].comparedTo(a[1]) || a[0].localeCompare(b[0]))
+      .slice(0, 3);
+
+    const categories = await this.prisma.category.findMany({
+      where: { id: { in: top.map(([id]) => id) } },
+      select: { id: true, name: true },
+    });
+    const nameById = new Map(categories.map((c) => [c.id, c.name]));
+
+    return top.map(([categoryId, total]) => ({
+      categoryId,
+      name: nameById.get(categoryId) ?? '',
+      expenses: total.toDecimalPlaces(2).toNumber(),
+    }));
+  }
 }

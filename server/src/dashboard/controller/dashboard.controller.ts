@@ -15,4 +15,9 @@ export class DashboardController {
   getTopProducts(@Query() query: QueryDashboardPeriodDto) {
     return this.dashboardService.getTopProducts(query.period);
   }
+
+  @Get('category-expenses')
+  getCategoryExpenses(@Query() query: QueryDashboardPeriodDto) {
+    return this.dashboardService.getCategoryExpenses(query.period);
+  }
 }
