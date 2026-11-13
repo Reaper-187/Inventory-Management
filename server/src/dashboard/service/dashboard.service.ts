@@ -160,4 +160,29 @@ export class DashboardService {
       expenses: total.toDecimalPlaces(2).toNumber(),
     }));
   }
+
+  async getLowStock(limit: number) {
+    const where: Prisma.ProductWhereInput = {
+      archivedAt: null,
+      currentStock: { lte: this.prisma.product.fields.minStock },
+    };
+
+    const [data, total] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          currentStock: true,
+          minStock: true,
+        },
+        orderBy: [{ currentStock: 'asc' }, { name: 'asc' }],
+        take: limit,
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+
+    return { data, total };
+  }
 }

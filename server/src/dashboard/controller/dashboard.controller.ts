@@ -1,6 +1,7 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { DashboardService } from '../service/dashboard.service.js';
 import { QueryDashboardPeriodDto } from '../dots/query-dashboard-period.dto.js';
+import { QueryDashboardLimitDto } from '../dots/query-dashboard-limit.dot.js';
 
 @Controller('dashboard')
 export class DashboardController {
@@ -19,5 +20,10 @@ export class DashboardController {
   @Get('category-expenses')
   getCategoryExpenses(@Query() query: QueryDashboardPeriodDto) {
     return this.dashboardService.getCategoryExpenses(query.period);
+  }
+
+  @Get('low-stock')
+  getLowStock(@Query() query: QueryDashboardLimitDto) {
+    return this.dashboardService.getLowStock(query.limit);
   }
 }
