@@ -1,9 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { DashboardPeriod } from '../dots/query-dashboard-period.dto.js';
 import { DateRange, getPeriodRanges } from '../utils/period.util.js';
 import { MovementReason } from '../../generated/prisma/enums.js';
 import { Prisma } from '../../generated/prisma/client.js';
+import {
+  addDays,
+  differenceInCalendarDays,
+  eachDayOfInterval,
+  format,
+  isValid,
+  parseISO,
+  startOfDay,
+} from 'date-fns';
 
 @Injectable()
 export class DashboardService {
@@ -184,5 +193,52 @@ export class DashboardService {
     ]);
 
     return { data, total };
+  }
+
+  async getRevenueChart(from: string, to: string) {
+    const start = startOfDay(parseISO(from));
+    const lastDay = startOfDay(parseISO(to));
+
+    if (!isValid(start) || !isValid(lastDay)) {
+      throw new BadRequestException('Ungültiges Datum');
+    }
+    if (lastDay < start) {
+      throw new BadRequestException('"from" darf nicht nach "to" liegen');
+    }
+    if (differenceInCalendarDays(lastDay, start) > 365) {
+      throw new BadRequestException(
+        'Der Zeitraum darf höchstens 366 Tage umfassen',
+      );
+    }
+
+    const movements = await this.prisma.stockMovement.findMany({
+      where: {
+        reason: MovementReason.SALE,
+        occurredAt: { gte: start, lt: addDays(lastDay, 1) },
+      },
+      select: { occurredAt: true, quantity: true, salePrice: true },
+    });
+
+    const revenueByDay = new Map<string, Prisma.Decimal>();
+    for (const movement of movements) {
+      const key = format(movement.occurredAt, 'yyyy-MM-dd');
+      const amount = (movement.salePrice ?? new Prisma.Decimal(0)).mul(
+        movement.quantity,
+      );
+      revenueByDay.set(
+        key,
+        (revenueByDay.get(key) ?? new Prisma.Decimal(0)).plus(amount),
+      );
+    }
+
+    return eachDayOfInterval({ start, end: lastDay }).map((day) => {
+      const key = format(day, 'yyyy-MM-dd');
+      return {
+        date: key,
+        revenue: (revenueByDay.get(key) ?? new Prisma.Decimal(0))
+          .toDecimalPlaces(2)
+          .toNumber(),
+      };
+    });
   }
 }
