@@ -4,6 +4,8 @@ import request from 'supertest';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
+import { MovementReason } from '../src/generated/prisma/enums.js';
+import { subMonths } from 'date-fns';
 
 describe('Dashboard (e2e)', () => {
   let app: INestApplication;
@@ -139,5 +141,265 @@ describe('Dashboard (e2e)', () => {
     await request(app.getHttpServer())
       .get(`/api/dashboard/low-stock?limit=${limit}`)
       .expect(400);
+  });
+
+  it('GET /api/dashboard/top-products liefert ein leeres Array bei leerer DB', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/top-products?period=month')
+      .expect(200);
+
+    expect(res.body).toEqual([]);
+  });
+
+  // helperfunc => Kategorie + Lieferant, die jedes Produkt braucht
+  const createBase = async () => {
+    const category = await prisma.category.create({
+      data: { name: 'Test-Kategorie' },
+    });
+    const supplier = await prisma.supplier.create({
+      data: { name: 'Test-Lieferant', email: 'test@lieferant.de' },
+    });
+    return { category, supplier };
+  };
+
+  it('GET /api/dashboard/top-products liefert ein leeres Array bei leerer DB', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/top-products?period=month')
+      .expect(200);
+
+    expect(res.body).toEqual([]);
+  });
+
+  it('GET /api/dashboard/top-products liefert die meistverkauften Produkte sortiert zurück', async () => {
+    const { category, supplier } = await createBase();
+    const lastMonth = subMonths(new Date(), 1);
+
+    const product1 = await prisma.product.create({
+      data: {
+        name: 'Tastatur',
+        sku: 'SKU-001',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: category.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const product2 = await prisma.product.create({
+      data: {
+        name: 'Maus',
+        sku: 'SKU-002',
+        salePrice: 25,
+        purchasePrice: 10,
+        currentStock: 20,
+        minStock: 5,
+        categoryId: category.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const product3 = await prisma.product.create({
+      data: {
+        name: 'Monitor',
+        sku: 'SKU-003',
+        salePrice: 200,
+        purchasePrice: 150,
+        currentStock: 5,
+        minStock: 1,
+        categoryId: category.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    await prisma.stockMovement.createMany({
+      data: [
+        // Maus: zwei Verkäufe diese Periode -> 5 + 3 = 8 (beweist: Mengen werden summiert)
+        {
+          productId: product2.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 5,
+          salePrice: 25,
+        },
+        {
+          productId: product2.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 3,
+          salePrice: 25,
+        },
+        // Tastatur: ein Verkauf -> 5
+        {
+          productId: product1.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 5,
+          salePrice: 50,
+        },
+        // Monitor: 3 diese Periode, aber 20 im Vormonat (darf nicht mitzählen)
+        {
+          productId: product3.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 3,
+          salePrice: 200,
+        },
+        {
+          productId: product3.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 20,
+          salePrice: 200,
+          occurredAt: lastMonth,
+        },
+      ],
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/top-products?period=month')
+      .expect(200);
+
+    expect(res.body).toEqual([
+      {
+        productId: product2.id,
+        name: 'Maus',
+        sku: 'SKU-002',
+        archivedAt: null,
+        unitsSold: 8,
+      },
+      {
+        productId: product1.id,
+        name: 'Tastatur',
+        sku: 'SKU-001',
+        archivedAt: null,
+        unitsSold: 5,
+      },
+      {
+        productId: product3.id,
+        name: 'Monitor',
+        sku: 'SKU-003',
+        archivedAt: null,
+        unitsSold: 3,
+      },
+    ]);
+  });
+
+  it('GET /api/dashboard/top-products ignoriert andere Bewegungsgründe', async () => {
+    const { category, supplier } = await createBase();
+
+    const product = await prisma.product.create({
+      data: {
+        name: 'Tastatur',
+        sku: 'SKU-001',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: category.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    await prisma.stockMovement.createMany({
+      data: [
+        {
+          productId: product.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 10,
+          purchasePrice: 30,
+        },
+        { productId: product.id, type: 'IN', reason: 'RETURN_IN', quantity: 2 },
+        { productId: product.id, type: 'OUT', reason: 'DAMAGE', quantity: 1 },
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'CORRECTION',
+          quantity: 4,
+        },
+      ],
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/top-products?period=month')
+      .expect(200);
+
+    expect(res.body).toEqual([]);
+  });
+
+  it('GET /api/dashboard/top-products zeigt archivierte Produkte mit gesetztem archivedAt', async () => {
+    const { category, supplier } = await createBase();
+
+    const product = await prisma.product.create({
+      data: {
+        name: 'Auslaufmodell',
+        sku: 'SKU-001',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 0,
+        minStock: 0,
+        archivedAt: new Date(),
+        categoryId: category.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    await prisma.stockMovement.create({
+      data: {
+        productId: product.id,
+        type: 'OUT',
+        reason: 'SALE',
+        quantity: 4,
+        salePrice: 50,
+      },
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/top-products?period=month')
+      .expect(200);
+
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].name).toBe('Auslaufmodell');
+    expect(res.body[0].unitsSold).toBe(4);
+    expect(res.body[0].archivedAt).not.toBeNull();
+  });
+
+  it('GET /api/dashboard/top-products liefert höchstens 10 Produkte', async () => {
+    const { category, supplier } = await createBase();
+
+    // 12 Produkte Produkt i verkauft i Stück => Mengen 1- 12
+    for (let i = 1; i <= 12; i++) {
+      const product = await prisma.product.create({
+        data: {
+          name: `Produkt ${i}`,
+          sku: `SKU-${i}`,
+          salePrice: 10,
+          purchasePrice: 5,
+          currentStock: 100,
+          minStock: 0,
+          categoryId: category.id,
+          supplierId: supplier.id,
+        },
+      });
+      await prisma.stockMovement.create({
+        data: {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: i,
+          salePrice: 10,
+        },
+      });
+    }
+
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/top-products?period=month')
+      .expect(200);
+
+    expect(res.body).toHaveLength(10);
+    expect(res.body[0].unitsSold).toBe(12); // meistverkauftes zuerst
+    expect(res.body[9].unitsSold).toBe(3); // Produkte mit 1 und 2 fallen heraus
   });
 });
