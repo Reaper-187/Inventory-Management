@@ -402,4 +402,202 @@ describe('Dashboard (e2e)', () => {
     expect(res.body[0].unitsSold).toBe(12); // meistverkauftes zuerst
     expect(res.body[9].unitsSold).toBe(3); // Produkte mit 1 und 2 fallen heraus
   });
+
+  it.each(['week', 'month'])(
+    'GET /api/dashboard/stats berechnet alle Werte korrekt (period=%s)',
+    async (period) => {
+      const { category, supplier } = await createBase();
+
+      // Periodengrenzen dynamisch ermitteln
+      const initialRes = await request(app.getHttpServer())
+        .get(`/api/dashboard/stats?period=${period}`)
+        .expect(200);
+
+      const { currentRange, previousRange } = initialRes.body;
+
+      const currentStart = new Date(currentRange.start);
+      const currentEnd = new Date(currentRange.end);
+      const previousStart = new Date(previousRange.start);
+
+      // Produkt mit vk und ek
+      const product = await prisma.product.create({
+        data: {
+          name: 'Tastatur',
+          sku: 'SKU-001',
+          salePrice: 999,
+          purchasePrice: 30,
+          currentStock: 0,
+          minStock: 5,
+          categoryId: category.id,
+          supplierId: supplier.id,
+        },
+      });
+
+      // Produkt mit low, aber nicht leerem stock
+      await prisma.product.create({
+        data: {
+          name: 'Maus',
+          sku: 'SKU-002',
+          salePrice: 25,
+          purchasePrice: 10,
+          currentStock: 3,
+          minStock: 5,
+          categoryId: category.id,
+          supplierId: supplier.id,
+        },
+      });
+
+      // Archiviertes Produkt darf nicht mitgezählt werden
+      await prisma.product.create({
+        data: {
+          name: 'Archiviert',
+          sku: 'SKU-003',
+          salePrice: 50,
+          purchasePrice: 30,
+          currentStock: 0,
+          minStock: 5,
+          archivedAt: new Date(),
+          categoryId: category.id,
+          supplierId: supplier.id,
+        },
+      });
+
+      // Produkt mit ausreichend Bestand
+      await prisma.product.create({
+        data: {
+          name: 'Monitor',
+          sku: 'SKU-004',
+          salePrice: 200,
+          purchasePrice: 150,
+          currentStock: 20,
+          minStock: 5,
+          categoryId: category.id,
+          supplierId: supplier.id,
+        },
+      });
+
+      await prisma.stockMovement.createMany({
+        data: [
+          // Aktuelle Periode: Umsatz = 2 * 50 = 100
+          {
+            productId: product.id,
+            type: 'OUT',
+            reason: 'SALE',
+            quantity: 2,
+            salePrice: 50,
+            occurredAt: currentStart,
+          },
+
+          // Vorperiode: Umsatz = 3 * 40 = 120
+          {
+            productId: product.id,
+            type: 'OUT',
+            reason: 'SALE',
+            quantity: 3,
+            salePrice: 40,
+            occurredAt: previousStart,
+          },
+
+          // Aktuelle Periode: Ausgaben = 4 * 20 = 80
+          // Produkt purchasePrice ist 30, Bewegungspreis aber 20!
+          {
+            productId: product.id,
+            type: 'IN',
+            reason: 'PURCHASE',
+            quantity: 4,
+            purchasePrice: 20,
+            occurredAt: currentStart,
+          },
+
+          // Vorperiode: Ausgaben = 2 * 15 = 30
+          {
+            productId: product.id,
+            type: 'IN',
+            reason: 'PURCHASE',
+            quantity: 2,
+            purchasePrice: 15,
+            occurredAt: previousStart,
+          },
+
+          // Andere Bewegungsgründe dürfen nicht einfließen
+          {
+            productId: product.id,
+            type: 'OUT',
+            reason: 'DAMAGE',
+            quantity: 10,
+            salePrice: 500,
+            occurredAt: currentStart,
+          },
+          {
+            productId: product.id,
+            type: 'IN',
+            reason: 'RETURN_IN',
+            quantity: 10,
+            purchasePrice: 500,
+            occurredAt: currentStart,
+          },
+
+          // Bewegungen exakt am Ende der aktuellen Periode
+          // müssen ausgeschlossen werden (end exklusiv).
+          {
+            productId: product.id,
+            type: 'OUT',
+            reason: 'SALE',
+            quantity: 100,
+            salePrice: 100,
+            occurredAt: currentEnd,
+          },
+
+          {
+            productId: product.id,
+            type: 'OUT',
+            reason: 'SALE',
+            quantity: 100,
+            salePrice: 100,
+            occurredAt: new Date(previousStart.getTime() - 1),
+          },
+          {
+            productId: product.id,
+            type: 'IN',
+            reason: 'PURCHASE',
+            quantity: 100,
+            purchasePrice: 100,
+            occurredAt: currentEnd,
+          },
+        ],
+      });
+
+      const res = await request(app.getHttpServer())
+        .get(`/api/dashboard/stats?period=${period}`)
+        .expect(200);
+
+      // Umsatz
+      expect(res.body.revenue).toEqual({
+        current: 100,
+        previous: 120,
+      });
+
+      // Ausgaben anhand der Bewegungspreise
+      expect(res.body.expenses).toEqual({
+        current: 80,
+        previous: 30,
+      });
+
+      // Verkaufte Stückzahlen
+      expect(res.body.unitsSold).toEqual({
+        current: 2,
+        previous: 3,
+      });
+
+      // Lagerbestände: Ausverkaufte Produkte sind auch Low-Stock
+      // Archivierte Produkte werden nicht berücksichtigt
+      expect(res.body.lowStockCount).toBe(2);
+      expect(res.body.outOfStockCount).toBe(1);
+
+      // Vorperiode endet genau dort, wo die aktuelle beginnt
+      expect(new Date(res.body.previousRange.end).getTime()).toBe(
+        new Date(res.body.currentRange.start).getTime(),
+      );
+    },
+  );
 });
