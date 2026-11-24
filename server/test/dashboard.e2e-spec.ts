@@ -11,6 +11,22 @@ describe('Dashboard (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
 
+  // helperfunc => Kategorie + Lieferant, die jedes Produkt braucht
+  const createCategory = async (name: string) => {
+    return prisma.category.create({
+      data: { name },
+    });
+  };
+
+  const createSupplier = async () => {
+    return prisma.supplier.create({
+      data: {
+        name: 'Test-Lieferant',
+        email: 'test@lieferant.de',
+      },
+    });
+  };
+
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -151,17 +167,6 @@ describe('Dashboard (e2e)', () => {
     expect(res.body).toEqual([]);
   });
 
-  // helperfunc => Kategorie + Lieferant, die jedes Produkt braucht
-  const createBase = async () => {
-    const category = await prisma.category.create({
-      data: { name: 'Test-Kategorie' },
-    });
-    const supplier = await prisma.supplier.create({
-      data: { name: 'Test-Lieferant', email: 'test@lieferant.de' },
-    });
-    return { category, supplier };
-  };
-
   it('GET /api/dashboard/top-products liefert ein leeres Array bei leerer DB', async () => {
     const res = await request(app.getHttpServer())
       .get('/api/dashboard/top-products?period=month')
@@ -171,7 +176,8 @@ describe('Dashboard (e2e)', () => {
   });
 
   it('GET /api/dashboard/top-products liefert die meistverkauften Produkte sortiert zurück', async () => {
-    const { category, supplier } = await createBase();
+    const category = await createCategory('Test-Category');
+    const supplier = await createSupplier();
     const lastMonth = subMonths(new Date(), 1);
 
     const product1 = await prisma.product.create({
@@ -287,7 +293,8 @@ describe('Dashboard (e2e)', () => {
   });
 
   it('GET /api/dashboard/top-products ignoriert andere Bewegungsgründe', async () => {
-    const { category, supplier } = await createBase();
+    const category = await createCategory('Test-Category');
+    const supplier = await createSupplier();
 
     const product = await prisma.product.create({
       data: {
@@ -330,7 +337,8 @@ describe('Dashboard (e2e)', () => {
   });
 
   it('GET /api/dashboard/top-products zeigt archivierte Produkte mit gesetztem archivedAt', async () => {
-    const { category, supplier } = await createBase();
+    const category = await createCategory('Test-Category');
+    const supplier = await createSupplier();
 
     const product = await prisma.product.create({
       data: {
@@ -367,7 +375,8 @@ describe('Dashboard (e2e)', () => {
   });
 
   it('GET /api/dashboard/top-products liefert höchstens 10 Produkte', async () => {
-    const { category, supplier } = await createBase();
+    const category = await createCategory('Test-Category');
+    const supplier = await createSupplier();
 
     // 12 Produkte Produkt i verkauft i Stück => Mengen 1- 12
     for (let i = 1; i <= 12; i++) {
@@ -406,7 +415,8 @@ describe('Dashboard (e2e)', () => {
   it.each(['week', 'month'])(
     'GET /api/dashboard/stats berechnet alle Werte korrekt (period=%s)',
     async (period) => {
-      const { category, supplier } = await createBase();
+      const category = await createCategory('Test-Category');
+      const supplier = await createSupplier();
 
       // Periodengrenzen dynamisch ermitteln
       const initialRes = await request(app.getHttpServer())
@@ -600,4 +610,274 @@ describe('Dashboard (e2e)', () => {
       );
     },
   );
+
+  it('GET /api/dashboard/category-expenses gibt die drei Kategorien mit den höchsten Ausgaben zurück', async () => {
+    const supplier = await createSupplier();
+
+    const categoryA = await createCategory('Kategorie A');
+    const categoryB = await createCategory('Kategorie B');
+    const categoryC = await createCategory('Kategorie C');
+    const categoryD = await createCategory('Kategorie D');
+
+    const productA1 = await prisma.product.create({
+      data: {
+        name: 'Produkt A1',
+        sku: 'TEST-A1',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: categoryA.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const productA2 = await prisma.product.create({
+      data: {
+        name: 'Produkt A2',
+        sku: 'TEST-A2',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: categoryA.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const productB = await prisma.product.create({
+      data: {
+        name: 'Produkt B',
+        sku: 'TEST-B',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: categoryB.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const productC = await prisma.product.create({
+      data: {
+        name: 'Produkt C',
+        sku: 'TEST-C',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: categoryC.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const productD = await prisma.product.create({
+      data: {
+        name: 'Produkt D',
+        sku: 'TEST-D',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: categoryD.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const { currentRange } = (
+      await request(app.getHttpServer())
+        .get('/api/dashboard/stats?period=month')
+        .expect(200)
+    ).body;
+
+    const occurredAt = currentRange.start;
+
+    await prisma.stockMovement.createMany({
+      data: [
+        // Kategorie A: 2 * 20 + 3 * 10 = 70
+        {
+          productId: productA1.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 2,
+          purchasePrice: 20,
+          occurredAt,
+        },
+        {
+          productId: productA2.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 3,
+          purchasePrice: 10,
+          occurredAt,
+        },
+
+        // Kategorie B: 4 * 15 = 60
+        {
+          productId: productB.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 4,
+          purchasePrice: 15,
+          occurredAt,
+        },
+
+        // Kategorie C: 2 * 20 = 40
+        {
+          productId: productC.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 2,
+          purchasePrice: 20,
+          occurredAt,
+        },
+
+        // Kategorie D: 1 * 30 = 30
+        {
+          productId: productD.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 1,
+          purchasePrice: 30,
+          occurredAt,
+        },
+      ],
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/category-expenses?period=month')
+      .expect(200);
+
+    expect(res.body).toEqual([
+      {
+        categoryId: categoryA.id,
+        name: 'Kategorie A',
+        expenses: 70,
+      },
+      {
+        categoryId: categoryB.id,
+        name: 'Kategorie B',
+        expenses: 60,
+      },
+      {
+        categoryId: categoryC.id,
+        name: 'Kategorie C',
+        expenses: 40,
+      },
+    ]);
+  });
+
+  it('GET /api/dashboard/category-expenses berücksichtigt nur aktuelle Einkäufe und deren Snapshot-Preise', async () => {
+    const supplier = await createSupplier();
+
+    const categoryA = await createCategory('Kategorie A');
+    const categoryB = await createCategory('Kategorie B');
+
+    const productA = await prisma.product.create({
+      data: {
+        name: 'Produkt A',
+        sku: 'TEST-FILTER-A',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: categoryA.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    const productB = await prisma.product.create({
+      data: {
+        name: 'Produkt B',
+        sku: 'TEST-FILTER-B',
+        salePrice: 50,
+        purchasePrice: 40,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: categoryB.id,
+        supplierId: supplier.id,
+        archivedAt: new Date(),
+      },
+    });
+
+    const { currentRange, previousRange } = (
+      await request(app.getHttpServer())
+        .get('/api/dashboard/stats?period=month')
+        .expect(200)
+    ).body;
+
+    await prisma.stockMovement.createMany({
+      data: [
+        // Aktueller Einkauf:
+        // 2 * 20 = 40 €
+        // Produktpreis ist 30 €, Bewegungspreis ist 20 €
+        {
+          productId: productA.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 2,
+          purchasePrice: 20,
+          occurredAt: currentRange.start,
+        },
+
+        // Archiviertes Produkt:
+        // 3 * 15 = 45 €
+        {
+          productId: productB.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 3,
+          purchasePrice: 15,
+          occurredAt: currentRange.start,
+        },
+
+        // SALE wird ignoriert
+        {
+          productId: productA.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 100,
+          salePrice: 500,
+          occurredAt: currentRange.start,
+        },
+
+        // RETURN_IN wird ignoriert
+        {
+          productId: productA.id,
+          type: 'IN',
+          reason: 'RETURN_IN',
+          quantity: 100,
+          purchasePrice: 500,
+          occurredAt: currentRange.start,
+        },
+
+        // Einkauf aus der Vorperiode wird ignoriert
+        {
+          productId: productA.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 100,
+          purchasePrice: 500,
+          occurredAt: previousRange.start,
+        },
+      ],
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/category-expenses?period=month')
+      .expect(200);
+
+    expect(res.body).toEqual([
+      {
+        categoryId: categoryB.id,
+        name: 'Kategorie B',
+        expenses: 45,
+      },
+      {
+        categoryId: categoryA.id,
+        name: 'Kategorie A',
+        expenses: 40,
+      },
+    ]);
+  });
 });
