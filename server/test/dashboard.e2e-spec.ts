@@ -880,4 +880,162 @@ describe('Dashboard (e2e)', () => {
       },
     ]);
   });
+
+  it('GET /api/dashboard/revenue-chart berechnet den Umsatz pro Tag korrekt', async () => {
+    const category = await createCategory('Test-Category');
+    const supplier = await createSupplier();
+
+    const product = await prisma.product.create({
+      data: {
+        name: 'Test-Produkt',
+        sku: 'TEST-REVENUE-CHART',
+        salePrice: 50,
+        purchasePrice: 30,
+        currentStock: 10,
+        minStock: 2,
+        categoryId: category.id,
+        supplierId: supplier.id,
+      },
+    });
+
+    await prisma.stockMovement.createMany({
+      data: [
+        // 02.03.: Zwei Verkäufe am selben Tag
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 1,
+          salePrice: 30.33,
+          occurredAt: new Date('2026-03-02T10:00:00'),
+        },
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 1,
+          salePrice: 19.99,
+          occurredAt: new Date('2026-03-02T15:00:00'),
+        },
+
+        // 05.03.: Verkauf am letzten Tag um 23:59:59
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 2,
+          salePrice: 25.5,
+          occurredAt: new Date('2026-03-05T23:59:59'),
+        },
+
+        // 05.03.: Weiterer Verkauf am selben Tag
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 1,
+          salePrice: 10,
+          occurredAt: new Date('2026-03-05T12:00:00'),
+        },
+
+        // 06.03. um 00:00:00: darf nicht zählen
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 100,
+          salePrice: 500,
+          occurredAt: new Date('2026-03-06T00:00:00'),
+        },
+
+        // 28.02. um 23:59:59: darf nicht zählen
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'SALE',
+          quantity: 100,
+          salePrice: 500,
+          occurredAt: new Date('2026-02-28T23:59:59'),
+        },
+
+        // PURCHASE: darf nicht zählen
+        {
+          productId: product.id,
+          type: 'IN',
+          reason: 'PURCHASE',
+          quantity: 100,
+          purchasePrice: 500,
+          occurredAt: new Date('2026-03-03T12:00:00'),
+        },
+
+        // DAMAGE: darf nicht zählen
+        {
+          productId: product.id,
+          type: 'OUT',
+          reason: 'DAMAGE',
+          quantity: 100,
+          salePrice: 500,
+          occurredAt: new Date('2026-03-04T12:00:00'),
+        },
+      ],
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/revenue-chart?from=2026-03-01&to=2026-03-05')
+      .expect(200);
+
+    expect(res.body).toEqual([
+      { date: '2026-03-01', revenue: 0 },
+      { date: '2026-03-02', revenue: 50.32 },
+      { date: '2026-03-03', revenue: 0 },
+      { date: '2026-03-04', revenue: 0 },
+      { date: '2026-03-05', revenue: 61 },
+    ]);
+
+    expect(res.body).toHaveLength(5);
+  });
+
+  it('GET /api/dashboard/revenue-chart gibt bei gleichem from und to genau einen Tag zurück', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/dashboard/revenue-chart?from=2026-03-03&to=2026-03-03')
+      .expect(200);
+
+    expect(res.body).toEqual([{ date: '2026-03-03', revenue: 0 }]);
+
+    expect(res.body).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      description: 'from liegt nach to',
+      query: '?from=2026-03-05&to=2026-03-01',
+    },
+    {
+      description: 'from ist kein gültiges Datum',
+      query: '?from=abc&to=2026-03-05',
+    },
+    {
+      description: 'from enthält ein nicht existierendes Datum',
+      query: '?from=2026-02-30&to=2026-03-05',
+    },
+    {
+      description: 'Zeitraum umfasst mehr als 366 Tage',
+      query: '?from=2025-01-01&to=2026-01-02',
+    },
+    {
+      description: 'from fehlt',
+      query: '?to=2026-03-05',
+    },
+    {
+      description: 'to fehlt',
+      query: '?from=2026-03-01',
+    },
+  ])(
+    'GET /api/dashboard/revenue-chart liefert 400, wenn $description',
+    async ({ query }) => {
+      await request(app.getHttpServer())
+        .get(`/api/dashboard/revenue-chart${query}`)
+        .expect(400);
+    },
+  );
 });
