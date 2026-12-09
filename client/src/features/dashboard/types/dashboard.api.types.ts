@@ -80,3 +80,9 @@ export const QueryDashboardRangeSchema = z.object({
   to: z.string().min(1),
 });
 export type QueryDashboardRange = z.infer<typeof QueryDashboardRangeSchema>;
+
+export const QueryMovementSchema = z.object({
+  page: z.number().min(1).optional(),
+  limit: z.number().min(1).optional(),
+});
+export type QueryMovement = z.infer<typeof QueryMovementSchema>;
