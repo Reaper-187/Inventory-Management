@@ -1,5 +1,10 @@
 import { useState } from "react";
+import { CalendarIcon } from "lucide-react";
+import type { DateRange } from "react-day-picker";
+import { de } from "react-day-picker/locale";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import { Button } from "@/components/ui/button"; // Pfade bitte anpassen
+import { Calendar } from "@/components/ui/calendar";
 import {
   Card,
   CardContent,
@@ -9,10 +14,15 @@ import {
 } from "@/components/ui/card";
 import {
   ChartContainer,
+  ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart";
-import { Input } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { useRevenueChart } from "../../hooks/useRevenueChart";
 import { Spinner } from "@/components/ui/spinner";
 import { formatCurrency } from "../../utils/formtCurrency";
@@ -24,6 +34,7 @@ const chartConfig = {
   },
 } satisfies ChartConfig;
 
+// Lokales Datum als yyyy-MM-dd (toISOString würde auf UTC springen)
 const toInputValue = (date: Date): string => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -31,13 +42,22 @@ const toInputValue = (date: Date): string => {
   return `${year}-${month}-${day}`;
 };
 
-const getDefaultRange = () => {
+const getDefaultRange = (): DateRange => {
   const to = new Date();
   const from = new Date();
   from.setDate(to.getDate() - 6);
-  return { from: toInputValue(from), to: toInputValue(to) };
+  return { from, to };
 };
 
+const formatDate = (date: Date): string => date.toLocaleDateString("de-DE");
+
+const formatRangeLabel = (range: DateRange | undefined): string => {
+  if (!range?.from) return "Zeitraum wählen";
+  if (!range.to) return formatDate(range.from);
+  return `${formatDate(range.from)} – ${formatDate(range.to)}`;
+};
+
+// "2026-12-11" -> "11.12." bzw. "11.12.2026" ohne Date-Parsing (keine Zeitzonen-Effekte)
 const formatTick = (value: string): string => {
   const [, month, day] = value.split("-");
   return `${day}.${month}.`;
@@ -48,47 +68,53 @@ const formatLabel = (value: string): string => {
 };
 
 export const RevenueChart = () => {
-  const [range, setRange] = useState(getDefaultRange);
+  const [range, setRange] = useState<DateRange | undefined>(getDefaultRange);
 
-  const isValidRange = Boolean(
-    range.from && range.to && range.from <= range.to,
-  );
+  // Erst wenn Start und Ende gewählt sind, geht eine Anfrage raus
+  const isValidRange = Boolean(range?.from && range?.to);
+  const query =
+    range?.from && range?.to
+      ? { from: toInputValue(range.from), to: toInputValue(range.to) }
+      : { from: "", to: "" };
 
-  const { data, isPending, isError } = useRevenueChart(
-    isValidRange ? range : { from: "", to: "" },
-  );
+  const { data, isPending, isError } = useRevenueChart(query);
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Umsatzverlauf</CardTitle>
         <CardDescription>Tagesumsatz im gewählten Zeitraum</CardDescription>
-        <div className="flex flex-wrap items-center gap-2 pt-2">
-          <Input
-            type="date"
-            className="w-auto"
-            value={range.from}
-            max={range.to || undefined}
-            onChange={(e) =>
-              setRange((prev) => ({ ...prev, from: e.target.value }))
-            }
-          />
-          <span className="text-sm text-muted-foreground">bis</span>
-          <Input
-            type="date"
-            className="w-auto"
-            value={range.to}
-            min={range.from || undefined}
-            onChange={(e) =>
-              setRange((prev) => ({ ...prev, to: e.target.value }))
-            }
-          />
+        <div className="pt-2">
+          <Popover>
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="outline"
+                  className="justify-start font-normal"
+                />
+              }
+            >
+              <CalendarIcon className="mr-2 h-4 w-4" />
+              {formatRangeLabel(range)}
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0" align="start">
+              <Calendar
+                mode="range"
+                numberOfMonths={2}
+                defaultMonth={range?.from}
+                selected={range}
+                onSelect={setRange}
+                locale={de}
+                disabled={{ after: new Date() }}
+              />
+            </PopoverContent>
+          </Popover>
         </div>
       </CardHeader>
       <CardContent>
         {!isValidRange ? (
           <p className="text-sm text-muted-foreground">
-            Bitte einen gültigen Zeitraum wählen (Start vor oder gleich Ende).
+            Bitte Start- und Enddatum wählen.
           </p>
         ) : isPending ? (
           <Spinner />
@@ -114,11 +140,15 @@ export const RevenueChart = () => {
                 width={64}
                 tickFormatter={(value: number) => formatCurrency(value)}
               />
-              <ChartTooltipContent
-                labelFormatter={(label) =>
-                  typeof label === "string" ? formatLabel(label) : label
+              <ChartTooltip
+                content={
+                  <ChartTooltipContent
+                    labelFormatter={(label) =>
+                      typeof label === "string" ? formatLabel(label) : label
+                    }
+                    formatter={(value) => formatCurrency(Number(value))}
+                  />
                 }
-                formatter={(value) => formatCurrency(Number(value))}
               />
               <Line
                 dataKey="revenue"
