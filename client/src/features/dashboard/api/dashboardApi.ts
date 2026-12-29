@@ -12,7 +12,7 @@ import type {
   RevenueChartPoint,
 } from "../types/dashboard.api.types";
 
-const DASHBOARD_API = "/dashboard";
+const DASHBOARD_API = "/api/dashboard";
 
 export const getDashboardStats = async (
   query: QueryDashboardPeriod = {},
