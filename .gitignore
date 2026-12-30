@@ -23,6 +23,7 @@ client/.env.local
 client/.env.development
 client/.env.production
 server/.env
+server/.env.test
 server/.env.local
 server/.env.development
 server/.env.production
