@@ -42,6 +42,11 @@ const items = [
     url: "/stock-movements",
     icon: List,
   },
+  {
+    title: "Dashboard",
+    url: "/dashboard",
+    icon: List,
+  },
 ];
 
 export function AppSidebar() {
