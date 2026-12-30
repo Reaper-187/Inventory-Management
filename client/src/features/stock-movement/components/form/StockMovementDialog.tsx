@@ -80,8 +80,12 @@ export const StockMovementDialog = ({
   }, [type]);
 
   useEffect(() => {
-    if (reason === "SALE" && selectedProduct && !dirtyFields.salePrice) {
-      setValue("salePrice", selectedProduct.salePrice);
+    if (
+      reason === "SALE" &&
+      selectedProduct?.salePrice != null &&
+      !dirtyFields.salePrice
+    ) {
+      setValue("salePrice", Number(selectedProduct.salePrice));
     }
   }, [reason, selectedProduct]);
 
